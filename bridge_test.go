@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -95,7 +97,7 @@ func TestLockerGivingUpIsAnError(t *testing.T) {
 	r := &recorder{}
 	b := NewBridge(fakeLocker(`exit 1`), r.notify)
 
-	assert.ErrorContains(t, b.Lock(), "exited before locking")
+	assert.Assert(t, errors.Is(b.Lock(), ErrNotLocked))
 	poll.WaitOn(t, eventsAre(r, true, false), poll.WithTimeout(3*time.Second))
 }
 
@@ -124,4 +126,29 @@ func TestRelockAfterUnlock(t *testing.T) {
 	poll.WaitOn(t, eventsAre(r, true, false), poll.WithTimeout(3*time.Second))
 	assert.NilError(t, b.Lock())
 	poll.WaitOn(t, eventsAre(r, true, false, true, false), poll.WithTimeout(3*time.Second))
+}
+
+func TestCrashAfterLockingStaysLocked(t *testing.T) {
+	r := &recorder{}
+	marker := filepath.Join(t.TempDir(), "crashed")
+	// Crashes after locking the first time, behaves the second time.
+	b := NewBridge(fakeLocker(`if [ -e `+marker+` ]; then echo >&3; exec sleep 0.1; fi
+touch `+marker+`; echo >&3; kill -9 $$`), r.notify)
+
+	assert.NilError(t, b.Lock())
+	poll.WaitOn(t, func(poll.LogT) poll.Result {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.ready != nil {
+			return poll.Continue("locker still running")
+		}
+		return poll.Success()
+	}, poll.WithTimeout(3*time.Second))
+	active, _ := b.Active()
+	assert.Assert(t, active, "a crashed locker leaves the session locked")
+	assert.DeepEqual(t, r.get(), []bool{true})
+
+	// The next lock starts a new locker without announcing the lock again.
+	assert.NilError(t, b.Lock())
+	poll.WaitOn(t, eventsAre(r, true, false), poll.WithTimeout(3*time.Second))
 }
