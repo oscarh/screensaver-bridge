@@ -85,8 +85,12 @@ func daemon(locker []string) error {
 	}
 
 	b := NewBridge(locker, func(active bool) {
-		if err := conn.Emit(objPath, iface+".ActiveChanged", active); err != nil {
-			log.Printf("emit ActiveChanged: %v", err)
+		// On every exported path: listeners may match on either, and one
+		// that matches neither just gets the signal twice.
+		for _, p := range objPaths {
+			if err := conn.Emit(p, iface+".ActiveChanged", active); err != nil {
+				log.Printf("emit ActiveChanged on %s: %v", p, err)
+			}
 		}
 		if system != nil {
 			setLockedHint(system, active)
