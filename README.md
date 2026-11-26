@@ -26,13 +26,20 @@ It also sets logind's `LockedHint` for the session, so `loginctl` and other
 tools that ask logind see the lock.
 
 `screensaver-bridge lock` asks the daemon to lock and waits until it has.
-It fails if no daemon runs, so a lock script should fall back to running
-the locker directly:
+It exits 3 when nothing locks the screen or is about to: no daemon runs,
+or its locker gave up or could not start. Only then is it safe to run a
+locker directly; on other errors, such as a timeout, the daemon's locker
+may still be starting, and a second one would race it:
 
 ```sh
 #!/bin/sh
-screensaver-bridge lock || exec swaylock -f -c 000000
+screensaver-bridge lock
+[ $? -eq 3 ] && exec swaylock -f -c 000000
 ```
+
+If the locker crashes or is killed while locked, sway keeps the session
+locked, so the bridge keeps reporting it locked; the next `lock` starts a
+new locker to take over.
 
 Implemented methods: `GetActive`, `GetActiveTime`, `SetActive` (true
 locks; false cannot unlock and returns false) and `Lock`, on both

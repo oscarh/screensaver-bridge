@@ -90,7 +90,7 @@ func (b *Bridge) Lock() error {
 		r.Close()
 		w.Close()
 		b.mu.Unlock()
-		return fmt.Errorf("start locker: %w", err)
+		return fmt.Errorf("start locker: %w: %w", ErrNotLocked, err)
 	}
 	w.Close()
 

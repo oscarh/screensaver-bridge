@@ -4,6 +4,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 )
@@ -15,14 +16,24 @@ const usage = `usage: screensaver-bridge <command>
   daemon [--] LOCKER [ARGS...]
                   own org.freedesktop.ScreenSaver and lock the screen with
                   LOCKER, which must support --ready-fd (swaylock does)
-  lock            lock through the daemon; returns once the screen is locked
+  lock            lock through the daemon; returns once the screen is locked.
+                  Exits 3 when nothing locks the screen or is about to (no
+                  daemon, or its locker gave up), so a script can fall back
+                  to running a locker itself; 1 on other errors, such as a
+                  timeout while the locker may still be starting
   status          print whether the screen is locked
   version         print the version
 `
 
+// exitNoLocker is the exit status of lock when falling back is safe.
+const exitNoLocker = 3
+
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "screensaver-bridge:", err)
+		if errors.Is(err, errNoLocker) {
+			os.Exit(exitNoLocker)
+		}
 		os.Exit(1)
 	}
 }

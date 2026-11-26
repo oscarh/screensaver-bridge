@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"time"
@@ -56,19 +57,30 @@ func (s screenSaver) GetActiveTime() (uint32, *dbus.Error) {
 }
 
 // SetActive(true) locks; the screen cannot be unlocked from here.
+// errNotLockedName tells the lock command that nothing locks or is about
+// to, so falling back to another locker is safe.
+const errNotLockedName = "io.github.oscarh.ScreenSaverBridge.Error.NotLocked"
+
+func lockError(err error) *dbus.Error {
+	if errors.Is(err, ErrNotLocked) {
+		return dbus.NewError(errNotLockedName, []any{err.Error()})
+	}
+	return dbus.MakeFailedError(err)
+}
+
 func (s screenSaver) SetActive(on bool) (bool, *dbus.Error) {
 	if !on {
 		return false, nil
 	}
 	if err := s.b.Lock(); err != nil {
-		return false, dbus.MakeFailedError(err)
+		return false, lockError(err)
 	}
 	return true, nil
 }
 
 func (s screenSaver) Lock() *dbus.Error {
 	if err := s.b.Lock(); err != nil {
-		return dbus.MakeFailedError(err)
+		return lockError(err)
 	}
 	return nil
 }
@@ -127,16 +139,31 @@ func setLockedHint(system *dbus.Conn, locked bool) {
 	}
 }
 
-// lockClient asks the running daemon to lock and waits until it has.
+// errNoLocker means the screen is not locked and nothing is starting to
+// lock it, so the caller may lock another way.
+var errNoLocker = errors.New("nothing is locking the screen")
+
+// lockClient asks the running daemon to lock and waits until it has. It
+// returns errNoLocker, wrapped, only when no locker runs or is starting:
+// the daemon is not there, or its locker gave up. After a timeout the
+// locker may still be starting, and starting another one would race it.
 func lockClient() error {
 	conn, err := dbus.ConnectSessionBus()
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errNoLocker, err)
 	}
 	defer conn.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	return conn.Object(busName, objPath).CallWithContext(ctx, iface+".Lock", dbus.FlagNoAutoStart).Err
+	err = conn.Object(busName, objPath).CallWithContext(ctx, iface+".Lock", dbus.FlagNoAutoStart).Err
+	var dbusErr dbus.Error
+	if errors.As(err, &dbusErr) {
+		switch dbusErr.Name {
+		case errNotLockedName, "org.freedesktop.DBus.Error.ServiceUnknown", "org.freedesktop.DBus.Error.NameHasNoOwner":
+			return fmt.Errorf("%w: %w", errNoLocker, err)
+		}
+	}
+	return err
 }
 
 func statusClient() (bool, uint32, error) {
