@@ -125,7 +125,10 @@ func daemon(locker []string) error {
 		return fmt.Errorf("%s is already owned by another process", busName)
 	}
 	log.Printf("serving %s, locker: %v", busName, locker)
-	select {}
+	// Without the bus there is nothing left to serve; exiting lets the
+	// session restart the bridge along with a new bus.
+	<-conn.Context().Done()
+	return errors.New("session bus connection closed")
 }
 
 // setLockedHint tells logind, so that tools asking it (loginctl, other
